@@ -3,38 +3,7 @@
 给 Koikatsu `AnimTexToon` / `AnimTexUnlit` 着色器准备帧图的小工具。
 着色器不能解码 GIF，只能在「一张网格图里按格取样」，所以 GIF 要先烘成精灵表。
 
-两种用法，结果完全一样，随便挑：
-
-| 版本 | 入口 | 说明 |
-|---|---|---|
-| 网页版 | <https://qes001.github.io/gif2atlas/> | 拖进去就出图，**文件不上传**，零安装；能直接把 GIF 贴到 UV 图上并给出 Tiling / Offset |
-| EXE 版 | 双击 `gif2atlas.exe` | 自动转换 exe 所在目录的所有 GIF，无需装 Python |
-
-## EXE 版
-
-把 `gif2atlas.exe` 放进一个文件夹，**GIF 也放进去，双击 exe** 即可：
-
-```
-D:\贴图\
-├─ gif2atlas.exe
-├─ 抖动.gif
-└─ 流动.gif
-```
-
-双击后生成 `抖动.atlas.png`、`流动.atlas.png`，窗口中直接打印该填的参数：
-
-```
-[1/2] 抖动.gif
-[信息] 抖动.gif: 6 帧，取用 6 帧，单帧 24x24
-  输出     : D:\贴图\抖动.atlas.png (72x48)
-  材质填值 : Columns=3  Rows=2  Frames=6  FPS=12.5
-```
-
-也可以把 GIF **直接拖到 exe 图标上**，只转拖进来的那些。
-
-窗口会在结束时停住等回车，方便看参数（被脚本调用时不会卡住）。
-
-自己打包：`powershell -ExecutionPolicy Bypass -File tools\build-exe.ps1`
+只有网页版：<https://qes001.github.io/gif2atlas/> —— 拖进去就出图，**文件不上传**，零安装；能直接把 GIF 贴到 UV 图上并给出 Tiling / Offset。
 
 ## 网页版
 
@@ -98,7 +67,7 @@ D:\贴图\
 
 - 精灵表是**严格等分网格**，没有帧间边距；材质里把采样过滤设成 **Point**，否则帧边缘会渗色。
 - 大图集（>4096）建议限宽 2048，KK 对 2 的幂尺寸更友好。
-- 网页版和 EXE 版的帧顺序、网格算法一致，同一张 GIF 出来的图可以直接互换。
+- 帧顺序与网格算法固定（见上），同一张 GIF 每次生成的图一致。
 
 ## 配套着色器
 
@@ -107,7 +76,7 @@ D:\贴图\
 
 ## 维护
 
-`deploy-pages.ps1` 会把 `index.html`、`README.md`、`gif2atlas.py` 一起推到 GitHub Pages 仓库：
+`deploy-pages.ps1` 会把 `index.html`、`README.md` 一起推到 GitHub Pages 仓库：
 
 ```powershell
 .\deploy-pages.ps1              # 仓库不存在则创建，然后推送 + 开 Pages
