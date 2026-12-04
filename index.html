@@ -85,6 +85,8 @@
   button.primary:hover:not(:disabled) { filter: brightness(1.1); }
   button:disabled { opacity: .4; cursor: not-allowed; }
   .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .modes { margin: 4px 0 12px; }
+  .modes .check { margin-bottom: 6px; }
   .stage {
     border: 1px solid var(--line);
     border-radius: 10px;
@@ -188,6 +190,10 @@
 
   <div class="card wide" style="margin-top:18px">
     <h2>3 合成 — 拖动移动，右下角手柄缩放</h2>
+    <div class="modes">
+      <label class="check"><input type="radio" name="uvMode" value="cells" checked> 逐帧合成（默认）：每帧先贴到 UV 位置上，再排成网格图集 —— 导出即图集，Tiling = 1/列数, 1/行数</label>
+      <label class="check"><input type="radio" name="uvMode" value="single"> 整块图集：整张精灵表贴在画布上，自己框 Tiling / Offset</label>
+    </div>
     <div class="stage"><canvas id="uvCanvas"></canvas></div>
 
     <div class="grid2" style="margin-top:14px">
@@ -348,6 +354,31 @@
     };
   }
 
+  /* 逐帧合成：每格 = 底图 + 该帧贴在 UV 位置，再排成网格图集
+     —— 着色器 Tiling = 1/列数, 1/行数 时，每帧正好铺满整张底图 */
+  function buildCellsAtlas(meta) {
+    var count = meta.count;
+    var cellW = UV.img ? UV.W : (meta.fw || UV.atlas.width);
+    var cellH = UV.img ? UV.H : (meta.fh || UV.atlas.height);
+    var b = UV.img ? UV.box : { x: 0, y: 0, w: cellW, h: cellH };
+
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(cellW * meta.cols));
+    canvas.height = Math.max(1, Math.round(cellH * meta.rows));
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (var i = 0; i < count; i++) {
+      var ox = (i % meta.cols) * cellW;
+      var oy = Math.floor(i / meta.cols) * cellH;
+      if (UV.img) ctx.drawImage(UV.img, ox, oy, cellW, cellH);
+      var src = UV.frames[i] ? UV.frames[i].frame : UV.atlas;
+      ctx.drawImage(src, ox + b.x, oy + b.y, b.w, b.h);
+    }
+    return canvas;
+  }
+
   /* ============================================================
      状态
      ============================================================ */
@@ -361,7 +392,8 @@
     frames: [],
     decoder: null,
     box: { x: 0, y: 0, w: 0, h: 0 },
-    drag: null
+    drag: null,
+    mode: "cells"     // "cells" = 逐帧合成后排序；"single" = 整张精灵表贴画布
   };
 
   var uvCv = $("uvCanvas");
@@ -426,7 +458,12 @@
     if (UV.atlas) {
       var b = UV.box;
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(UV.atlas, b.x, b.y, b.w, b.h);
+      if (UV.mode === "cells" && UV.frames.length) {
+        // 逐帧合成模式：预览第 0 帧贴在 UV 位置上的样子
+        ctx.drawImage(UV.frames[0].frame, b.x, b.y, b.w, b.h);
+      } else {
+        ctx.drawImage(UV.atlas, b.x, b.y, b.w, b.h);
+      }
       ctx.imageSmoothingEnabled = true;
 
       var rectW = uvCv.getBoundingClientRect().width;
@@ -460,6 +497,27 @@
       return;
     }
     var b = UV.box;
+
+    if (UV.mode === "cells") {
+      var m = UV.meta || { cols: 1, rows: 1, count: 1, fps: 0 };
+      var cols = m.cols || 1, rows = m.rows || 1, count = m.count || 1;
+      var cw = UV.img ? UV.W : Math.round(b.w || UV.atlas.width);
+      var ch = UV.img ? UV.H : Math.round(b.h || UV.atlas.height);
+      uvOutEl.innerHTML =
+        "逐帧合成：每帧贴在底图 " + Math.round(b.x) + ", " + Math.round(b.y) +
+        " — " + Math.round(b.w) + " × " + Math.round(b.h) + "，再排成网格\n" +
+        "导出图集 " + (cw * cols) + " × " + (ch * rows) + " px（每格 " + cw + " × " + ch +
+        "，" + cols + " 列 × " + rows + " 行）\n" +
+        (count > 1
+          ? "列数 Columns = <b>" + cols + "</b>　行数 Rows = <b>" + rows + "</b>　总帧数 Frames = <b>" + count + "</b>　FPS = <b>" + m.fps + "</b>\n"
+          : "静态图片（1 帧）：导出的就是「底图 + 图片」这一张\n") +
+        ((b.x + b.w > UV.W + 0.5 || b.y + b.h > UV.H + 0.5) ? "⚠ 图片超出底图范围，超出部分会被裁掉\n" : "") +
+        "\n材质里给 <code>MainTex</code> 设：" +
+        "\n  Tiling (X, Y) = <b>" + (1 / cols).toFixed(4) + ", " + (1 / rows).toFixed(4) + "</b>" +
+        "\n  Offset (X, Y) = <b>0.0000, " + (1 - 1 / rows).toFixed(4) + "</b>（第 0 帧，其余帧着色器自动算）";
+      return;
+    }
+
     var tx = b.w / UV.W;
     var ty = b.h / UV.H;
     var ox = b.x / UV.W;
@@ -693,12 +751,13 @@
       UV.frames = [];
       if (UV.decoder) { try { UV.decoder.close(); } catch (e) {} UV.decoder = null; }
 
-      UV.meta = { cols: 1, rows: 1, count: 1, fps: 0 };
+      UV.meta = { cols: 1, rows: 1, count: 1, fps: 0, fw: c.width, fh: c.height };
       UV.atlas = c;
       $("uvCols").disabled = true;
       $("uvGifInfo").textContent = c.width + " × " + c.height + " px 静态图片（" + (file.name || "图片") + "）";
       enableContentButtons();
-      placeDefault(false);
+      if (!UV.box.w || !UV.box.h) placeDefault(false);
+      else drawUv();
       uvSetMsg("已载入图片：" + c.width + " × " + c.height, "ok");
     };
     img.onerror = function () { uvSetMsg("这张图打不开：" + (file.name || ""), "err"); };
@@ -710,7 +769,7 @@
     $("uvReset").disabled = false;
     $("uvFit").disabled = false;
     $("uvOrigin").disabled = false;
-    $("uvSame").disabled = false;
+    $("uvSame").disabled = (UV.mode === "cells");
   }
 
   function uvRebuildAtlas() {
@@ -720,10 +779,27 @@
     UV.atlas = meta.canvas;
     $("uvCols").disabled = false;
     enableContentButtons();
-    placeDefault(false);
+    // 已经摆好位置就保留（换列数 / 重新解码时不要跳回去）
+    if (!UV.box.w || !UV.box.h) placeDefault(false);
+    else drawUv();
   }
 
   $("uvCols").addEventListener("change", function () { uvRebuildAtlas(); });
+
+  // 输出方式：逐帧合成（每帧贴 UV 位置后排网格）/ 整块图集（自己框 Tiling）
+  var uvModeRadios = document.querySelectorAll('input[name="uvMode"]');
+  for (var mi = 0; mi < uvModeRadios.length; mi++) {
+    uvModeRadios[mi].addEventListener("change", function () {
+      UV.mode = this.value === "single" ? "single" : "cells";
+      $("uvSame").disabled = (UV.mode === "cells");
+      $("uvDownload").textContent = UV.mode === "cells" ? "下载图集 PNG" : "下载合成 PNG";
+      drawUv();
+      uvSetMsg(UV.mode === "cells"
+        ? "逐帧合成：把图片拖到 UV 位置上，导出会排成网格图集"
+        : "整块图集：整张精灵表贴在画布上，自己框 Tiling / Offset", "ok");
+    });
+  }
+  $("uvDownload").textContent = "下载图集 PNG";
 
   /* ============================================================
      拖拽识别：GIF → 动画，其它图片 → UV 底图
@@ -835,8 +911,18 @@
 
   $("uvDownload").addEventListener("click", function () {
     if (!UV.atlas) return;
-    renderUvExport().toBlob(function (blob) {
-      var name = "uv_atlas_" + UV.W + "x" + UV.H + ".png";
+
+    var out, name;
+    if (UV.mode === "cells") {
+      var meta = UV.meta || { cols: 1, rows: 1, count: 1, fps: 0, fw: UV.atlas.width, fh: UV.atlas.height };
+      out = buildCellsAtlas(meta);
+      name = "gif2atlas_" + meta.cols + "x" + meta.rows + "_" + out.width + "x" + out.height + ".png";
+    } else {
+      out = renderUvExport();
+      name = "uv_atlas_" + UV.W + "x" + UV.H + ".png";
+    }
+
+    out.toBlob(function (blob) {
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
@@ -869,8 +955,17 @@
   $("uvCopy").addEventListener("click", function () {
     if (!UV.atlas) return;
     var b = UV.box;
-    var text = "Tiling=(" + (b.w / UV.W).toFixed(4) + "," + (b.h / UV.H).toFixed(4) + ") " +
-               "Offset=(" + (b.x / UV.W).toFixed(4) + "," + (1 - (b.y + b.h) / UV.H).toFixed(4) + ")";
+    var text;
+    if (UV.mode === "cells") {
+      var m = UV.meta || { cols: 1, rows: 1 };
+      var cols = m.cols || 1, rows = m.rows || 1;
+      text = "Tiling=(" + (1 / cols).toFixed(4) + "," + (1 / rows).toFixed(4) + ") " +
+             "Offset=(" + (0).toFixed(4) + "," + (1 - 1 / rows).toFixed(4) + ") " +
+             "// 第 0 帧，之后由着色器按帧加";
+    } else {
+      text = "Tiling=(" + (b.w / UV.W).toFixed(4) + "," + (b.h / UV.H).toFixed(4) + ") " +
+             "Offset=(" + (b.x / UV.W).toFixed(4) + "," + (1 - (b.y + b.h) / UV.H).toFixed(4) + ")";
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { uvSetMsg("Tiling / Offset 已复制", "ok"); },
         function () { uvSetMsg(text, "warn"); });
