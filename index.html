@@ -354,26 +354,67 @@
     };
   }
 
+  // 导出的图集上限：单边 8192、总量 3200 万像素（再大浏览器会卡死甚至失败）
+  var EXPORT_MAX_SIDE = 8192, EXPORT_MAX_PX = 32000000;
+
+  function exportScale(w, h) {
+    var s = 1;
+    if (w > EXPORT_MAX_SIDE) s = Math.min(s, EXPORT_MAX_SIDE / w);
+    if (h > EXPORT_MAX_SIDE) s = Math.min(s, EXPORT_MAX_SIDE / h);
+    if (w * h * s * s > EXPORT_MAX_PX) s = Math.min(s, Math.sqrt(EXPORT_MAX_PX / (w * h)));
+    return s;
+  }
+
+  function cellsCellSize(meta) {
+    return {
+      w: UV.img ? UV.W : Math.max(1, Math.round(meta.fw || (UV.atlas && UV.atlas.width) || 1)),
+      h: UV.img ? UV.H : Math.max(1, Math.round(meta.fh || (UV.atlas && UV.atlas.height) || 1))
+    };
+  }
+
   /* 逐帧合成：每格 = 底图 + 该帧贴在 UV 位置，再排成网格图集
-     —— 着色器 Tiling = 1/列数, 1/行数 时，每帧正好铺满整张底图 */
-  function buildCellsAtlas(meta) {
-    var count = meta.count;
-    var cellW = UV.img ? UV.W : (meta.fw || UV.atlas.width);
-    var cellH = UV.img ? UV.H : (meta.fh || UV.atlas.height);
-    var b = UV.img ? UV.box : { x: 0, y: 0, w: cellW, h: cellH };
+     —— 着色器 Tiling = 1/列数, 1/行数 时，每帧正好铺满整张底图
+     scale < 1 时整格等比缩小（网格仍然严格等分） */
+  function buildCellsAtlas(meta, scale) {
+    if (!(scale > 0)) scale = 1;
+    var cols = Math.max(1, meta.cols | 0), rows = Math.max(1, meta.rows | 0);
+    var count = Math.max(1, meta.count | 0);
+    var base = cellsCellSize(meta);
+    var cellW = Math.max(1, Math.round(base.w * scale));
+    var cellH = Math.max(1, Math.round(base.h * scale));
+    var b = UV.img
+      ? {
+        x: Math.round(UV.box.x * scale), y: Math.round(UV.box.y * scale),
+        w: Math.max(1, Math.round(UV.box.w * scale)), h: Math.max(1, Math.round(UV.box.h * scale))
+      }
+      : { x: 0, y: 0, w: cellW, h: cellH };
+
+    // 底图每格都一样，先缩一次，再逐格拷贝（比每格重画原图快很多）
+    var baseCv = null;
+    if (UV.img) {
+      baseCv = document.createElement("canvas");
+      baseCv.width = cellW;
+      baseCv.height = cellH;
+      var bctx = baseCv.getContext("2d");
+      bctx.imageSmoothingEnabled = scale < 1;
+      bctx.imageSmoothingQuality = "high";
+      bctx.drawImage(UV.img, 0, 0, cellW, cellH);
+    }
 
     var canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(cellW * meta.cols));
-    canvas.height = Math.max(1, Math.round(cellH * meta.rows));
+    canvas.width = Math.max(1, cellW * cols);
+    canvas.height = Math.max(1, cellH * rows);
     var ctx = canvas.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = scale < 1;
+    ctx.imageSmoothingQuality = "high";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     for (var i = 0; i < count; i++) {
-      var ox = (i % meta.cols) * cellW;
-      var oy = Math.floor(i / meta.cols) * cellH;
-      if (UV.img) ctx.drawImage(UV.img, ox, oy, cellW, cellH);
+      var ox = (i % cols) * cellW;
+      var oy = Math.floor(i / cols) * cellH;
+      if (baseCv) ctx.drawImage(baseCv, ox, oy);
       var src = UV.frames[i] ? UV.frames[i].frame : UV.atlas;
+      if (!src) continue;
       ctx.drawImage(src, ox + b.x, oy + b.y, b.w, b.h);
     }
     return canvas;
@@ -501,13 +542,16 @@
     if (UV.mode === "cells") {
       var m = UV.meta || { cols: 1, rows: 1, count: 1, fps: 0 };
       var cols = m.cols || 1, rows = m.rows || 1, count = m.count || 1;
-      var cw = UV.img ? UV.W : Math.round(b.w || UV.atlas.width);
-      var ch = UV.img ? UV.H : Math.round(b.h || UV.atlas.height);
+      var cell = cellsCellSize(m);
+      var sc = exportScale(cell.w * cols, cell.h * rows);
+      var cw = Math.max(1, Math.round(cell.w * sc));
+      var ch = Math.max(1, Math.round(cell.h * sc));
       uvOutEl.innerHTML =
         "逐帧合成：每帧贴在底图 " + Math.round(b.x) + ", " + Math.round(b.y) +
         " — " + Math.round(b.w) + " × " + Math.round(b.h) + "，再排成网格\n" +
         "导出图集 " + (cw * cols) + " × " + (ch * rows) + " px（每格 " + cw + " × " + ch +
-        "，" + cols + " 列 × " + rows + " 行）\n" +
+        "，" + cols + " 列 × " + rows + " 行）" +
+        (sc < 1 ? " ⚠ 超出上限，已按 " + Math.round(sc * 100) + "% 缩小\n" : "\n") +
         (count > 1
           ? "列数 Columns = <b>" + cols + "</b>　行数 Rows = <b>" + rows + "</b>　总帧数 Frames = <b>" + count + "</b>　FPS = <b>" + m.fps + "</b>\n"
           : "静态图片（1 帧）：导出的就是「底图 + 图片」这一张\n") +
@@ -912,27 +956,44 @@
   $("uvDownload").addEventListener("click", function () {
     if (!UV.atlas) return;
 
-    var out, name;
-    if (UV.mode === "cells") {
-      var meta = UV.meta || { cols: 1, rows: 1, count: 1, fps: 0, fw: UV.atlas.width, fh: UV.atlas.height };
-      out = buildCellsAtlas(meta);
-      name = "gif2atlas_" + meta.cols + "x" + meta.rows + "_" + out.width + "x" + out.height + ".png";
-    } else {
-      out = renderUvExport();
-      name = "uv_atlas_" + UV.W + "x" + UV.H + ".png";
-    }
+    var btn = this;
+    btn.disabled = true;
+    uvSetMsg("正在合成…");
 
-    out.toBlob(function (blob) {
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-      uvSetMsg("已保存 " + name, "ok");
-    }, "image/png");
+    // 让浏览器先把「正在合成」画出来，再干重活
+    setTimeout(function () {
+      var out, name, scaled = 1;
+      try {
+        if (UV.mode === "cells") {
+          var meta = UV.meta || { cols: 1, rows: 1, count: 1, fps: 0, fw: UV.atlas.width, fh: UV.atlas.height };
+          var cell = cellsCellSize(meta);
+          scaled = exportScale(cell.w * Math.max(1, meta.cols), cell.h * Math.max(1, meta.rows));
+          out = buildCellsAtlas(meta, scaled);
+          name = "gif2atlas_" + meta.cols + "x" + meta.rows + "_" + out.width + "x" + out.height + ".png";
+        } else {
+          out = renderUvExport();
+          name = "uv_atlas_" + UV.W + "x" + UV.H + ".png";
+        }
+      } catch (e) {
+        btn.disabled = false;
+        uvSetMsg("合成失败：" + (e && e.message ? e.message : e), "err");
+        return;
+      }
+
+      out.toBlob(function (blob) {
+        btn.disabled = false;
+        if (!blob) { uvSetMsg("导出失败：图集太大（" + out.width + " × " + out.height + "），把底图或画布缩小一点", "err"); return; }
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        uvSetMsg("已保存 " + name + (scaled < 1 ? "（图集过大，已按 " + Math.round(scaled * 100) + "% 缩小）" : ""), "ok");
+      }, "image/png");
+    }, 30);
   });
 
   // 全屏放大：方便精细对 UV（Esc 退出）
