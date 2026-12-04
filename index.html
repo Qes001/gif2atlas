@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UV 合成（GIF 贴到 UV 图上）— AnimTex</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1c1f25;
+    --panel2: #23262e;
+    --line: #2e323c;
+    --text: #e6e8ec;
+    --dim: #9aa1ad;
+    --accent: #5b9df5;
+    --ok: #4ec97b;
+    --warn: #e0a13c;
+    --err: #e05c5c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--dim); font-size: 13px; margin-bottom: 18px; }
+  .sub a { color: var(--accent); text-decoration: none; }
+  .mini {
+    border: 2px dashed var(--line);
+    border-radius: 10px;
+    background: var(--panel2);
+    padding: 16px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--dim);
+    cursor: pointer;
+    transition: .15s;
+  }
+  .mini:hover, .mini.over { border-color: var(--accent); color: var(--text); }
+  .hint { color: var(--dim); font-size: 12px; margin: 8px 0 12px; word-break: break-all; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 20px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 18px;
+    flex: 1 1 320px;
+    min-width: 300px;
+  }
+  .card.wide { flex-basis: 100%; }
+  .card h2 { font-size: 13px; margin: 0 0 12px; color: var(--dim); font-weight: 600; letter-spacing: .04em; }
+  label.field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  label.field span { color: var(--dim); font-size: 13px; }
+  input[type=number] {
+    width: 96px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); font: inherit; font-size: 13px;
+  }
+  input[type=number]:focus { outline: none; border-color: var(--accent); }
+  input[type=range] { width: 130px; accent-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .out {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 13px;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 12px 14px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    line-height: 1.9;
+    margin-top: 14px;
+  }
+  .out b { color: var(--accent); font-weight: 600; }
+  button {
+    font: inherit; font-size: 13px; padding: 9px 16px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+    cursor: pointer; transition: .12s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); color: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #08111f; font-weight: 600; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.1); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .stage {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #101216;
+    padding: 8px;
+    text-align: center;
+  }
+  #uvCanvas {
+    max-width: 620px;
+    max-height: 58vh;
+    width: auto;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+    cursor: move;
+    touch-action: none;
+    background: transparent;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
+  .msg { margin-top: 14px; font-size: 13px; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  .msg.warn { color: var(--warn); }
+  .hidden { display: none !important; }
+  .drag-hint {
+    position: fixed;
+    left: 50%;
+    top: 14px;
+    transform: translateX(-50%);
+    z-index: 50;
+    background: var(--accent);
+    color: #08111f;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 18px;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    pointer-events: none;
+  }
+  body.dragging .card { border-color: var(--accent); }
+  footer { margin-top: 34px; color: var(--dim); font-size: 12px; }
+  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>UV 合成（GIF 贴到 UV 图上）</h1>
+  <div class="sub">
+    给 Koikatsu 的 <code>AnimTexToon</code> / <code>AnimTexUnlit</code> 着色器用。全程在你本机浏览器里完成，文件不会上传到任何服务器。
+    把 <b>GIF</b> 或<b>图片</b>直接拖进页面就会自动识别：GIF 当动画，其它图片当 UV 底图。
+  </div>
+
+  <div id="dropHint" class="drag-hint hidden">松手载入 — GIF 当动画，其它图片当 UV 底图</div>
+
+  <div class="row" style="margin-top:0">
+    <div class="card" id="uvCard">
+      <h2>1 UV 贴图（底图）</h2>
+      <div class="mini" id="uvDrop">
+        点这里选 UV 图，或把图片拖到页面任意位置
+        <input type="file" id="uvFile" accept="image/*" class="hidden">
+      </div>
+      <div class="hint" id="uvInfo">未选择（画布默认 <span id="uvSizeText">1024 × 1024</span>）</div>
+      <div class="grid2">
+        <label class="field"><span>画布宽</span><input type="number" id="uvW" min="1" max="8192" value="1024"></label>
+        <label class="field"><span>画布高</span><input type="number" id="uvH" min="1" max="8192" value="1024"></label>
+      </div>
+      <label class="field"><span>底图不透明度</span><input type="range" id="uvAlpha" min="0" max="1" step="0.05" value="0.85"></label>
+      <label class="check"><input type="checkbox" id="uvGrid" checked> 显示网格线（8 × 8）</label>
+    </div>
+
+    <div class="card" id="gifCard">
+      <h2>2 GIF</h2>
+      <div class="mini" id="uvGifDrop">
+        点这里选 GIF，或直接拖到页面 / Ctrl+V 粘贴
+        <input type="file" id="uvGif" accept="image/gif,image/*" class="hidden">
+      </div>
+      <div class="hint" id="uvGifInfo">未选择</div>
+      <label class="field"><span>列数（0 = 自动）</span><input type="number" id="uvCols" min="0" max="16" value="0"></label>
+      <label class="check"><input type="checkbox" id="uvKeep" checked> 缩放时锁定宽高比（按住 Shift 临时反向）</label>
+      <div class="btns">
+        <button id="uvReset" disabled>回到居中</button>
+        <button id="uvFit" disabled>铺满画布</button>
+        <button id="uvOrigin" disabled>原始尺寸</button>
+        <button id="uvSame" disabled>画布 = 图集</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card wide" style="margin-top:18px">
+    <h2>3 合成 — 拖动移动，右下角手柄缩放</h2>
+    <div class="stage"><canvas id="uvCanvas"></canvas></div>
+
+    <div class="grid2" style="margin-top:14px">
+      <label class="field"><span>X（左）</span><input type="number" id="uvX" value="0" step="1"></label>
+      <label class="field"><span>Y（上）</span><input type="number" id="uvY" value="0" step="1"></label>
+      <label class="field"><span>宽</span><input type="number" id="uvBw" value="0" step="1"></label>
+      <label class="field"><span>高</span><input type="number" id="uvBh" value="0" step="1"></label>
+    </div>
+
+    <div class="btns">
+      <button class="primary" id="uvDownload" disabled>下载合成 PNG</button>
+      <button id="uvCopy">复制 Tiling / Offset</button>
+    </div>
+
+    <div class="out" id="uvOut">先选一张 UV 图（可直接跳过）和一张 GIF。</div>
+  </div>
+
+  <div id="uvMsg" class="msg"></div>
+
+  <footer>
+    只有支持 <code>ImageDecoder</code>（WebCodecs）的浏览器能解码 GIF 帧，Edge / Chrome 94+ 均可。Firefox 暂不支持。
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ============================================================
+     GIF 解码
+     ============================================================ */
+
+  function toFrame(r) {
+    return { frame: r.image, duration: r.image.duration || 0 };
+  }
+
+  // 帧数未知时一帧帧试，直到 decode 抛错
+  function probeFrames(decoder) {
+    var frames = [];
+    function step(i) {
+      if (i >= 2048) return Promise.resolve(frames);
+      return decoder.decode({ frameIndex: i }).then(function (r) {
+        frames.push(toFrame(r));
+        return step(i + 1);
+      }, function () { return frames; });
+    }
+    return step(0);
+  }
+
+  function decodeGif(file, onProgress) {
+    if (typeof ImageDecoder === "undefined") {
+      return Promise.reject(new Error("这个浏览器不支持 ImageDecoder（WebCodecs），请用 Edge 或 Chrome 94+ 打开。"));
+    }
+
+    return file.arrayBuffer().then(function (buf) {
+      var decoder = new ImageDecoder({ data: buf, type: file.type || "image/gif" });
+
+      // 必须先等 tracks.ready，否则 selectedTrack.frameCount 会是 -1
+      var tracksReady = (decoder.tracks && decoder.tracks.ready)
+        ? decoder.tracks.ready : Promise.resolve();
+
+      return tracksReady.then(function () {
+        return decoder.completed;
+      }).then(function () {
+        var track = decoder.tracks ? decoder.tracks.selectedTrack : null;
+        var count = track ? track.frameCount : 0;
+
+        if (!count || !isFinite(count) || count < 1) {
+          return probeFrames(decoder).then(function (frames) {
+            if (!frames.length) throw new Error("读不到帧，这个文件可能不是 GIF");
+            return { decoder: decoder, frames: frames };
+          });
+        }
+
+        // 顺序解码：一次只留一帧在管线里，长 GIF 不至于吃爆内存
+        var frames = [];
+        var i = 0;
+        function step() {
+          if (i >= count) return Promise.resolve(frames);
+          var idx = i++;
+          return decoder.decode({ frameIndex: idx }).then(function (r) {
+            frames.push(toFrame(r));
+            if (onProgress && count > 20 && i % 10 === 0) onProgress(i, count);
+            return step();
+          });
+        }
+        return step().then(function () {
+          return { decoder: decoder, frames: frames };
+        });
+      });
+    });
+  }
+
+  function pickGrid(count) {
+    if (count <= 1) return { cols: 1, rows: 1 };
+    var cols = Math.ceil(Math.sqrt(count));
+    var rows = Math.ceil(count / cols);
+    return { cols: cols, rows: rows };
+  }
+
+  /* ============================================================
+     帧 → 精灵表
+     ============================================================ */
+
+  function makeAtlas(frames, colsWanted, maxw) {
+    var count = frames.length;
+    if (!count) return null;
+
+    var first = frames[0].frame;
+    var fw = first.displayWidth;
+    var fh = first.displayHeight;
+
+    var cols = parseInt(colsWanted, 10);
+    if (!cols || cols < 1) cols = pickGrid(count).cols;
+    if (cols > 16) cols = 16;
+    if (cols > count) cols = count;
+    var rows = Math.ceil(count / cols);
+
+    // 精灵表要求严格等分网格，不加边距（渗色用 Point 过滤解决）
+    var fullW = fw * cols;
+    var fullH = fh * rows;
+
+    maxw = parseInt(maxw, 10) || 0;
+    var scale = (maxw > 0 && fullW > maxw) ? (maxw / fullW) : 1;
+
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(fullW * scale));
+    canvas.height = Math.max(1, Math.round(fullH * scale));
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = scale < 1;
+    ctx.imageSmoothingQuality = "high";
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (var i = 0; i < count; i++) {
+      var col = i % cols;
+      var row = Math.floor(i / cols);
+      ctx.drawImage(frames[i].frame,
+        col * fw * scale, row * fh * scale, fw * scale, fh * scale);
+    }
+
+    // 平均帧时长 → 建议 FPS
+    var total = 0, counted = 0;
+    for (var k = 0; k < count; k++) {
+      var d = frames[k].duration;
+      if (d > 0) { total += d; counted++; }
+    }
+    var fps = counted ? (1e6 / (total / counted)) : 12;
+    fps = Math.round(fps * 10) / 10;
+    if (!isFinite(fps) || fps <= 0) fps = 12;
+    if (fps > 60) fps = 60;
+
+    return {
+      canvas: canvas, cols: cols, rows: rows, count: count, fps: fps,
+      fw: fw, fh: fh, fullW: fullW, fullH: fullH, scale: scale
+    };
+  }
+
+  /* ============================================================
+     状态
+     ============================================================ */
+
+  var UV = {
+    W: 1024,
+    H: 1024,
+    img: null,        // 底图 Image
+    atlas: null,      // 精灵表 canvas
+    meta: null,
+    frames: [],
+    decoder: null,
+    box: { x: 0, y: 0, w: 0, h: 0 },
+    drag: null
+  };
+
+  var uvCv = $("uvCanvas");
+  var uvMsgEl = $("uvMsg");
+  var uvOutEl = $("uvOut");
+
+  function uvSetMsg(text, kind) {
+    uvMsgEl.textContent = text || "";
+    uvMsgEl.className = "msg" + (kind ? " " + kind : "");
+  }
+
+  var checkerCache = null;
+  function checkerPattern(ctx) {
+    if (!checkerCache) {
+      var c = document.createElement("canvas");
+      c.width = c.height = 16;
+      var x = c.getContext("2d");
+      x.fillStyle = "#1a1d23";
+      x.fillRect(0, 0, 16, 16);
+      x.fillStyle = "#23262e";
+      x.fillRect(0, 0, 8, 8);
+      x.fillRect(8, 8, 8, 8);
+      checkerCache = c;
+    }
+    return ctx.createPattern(checkerCache, "repeat");
+  }
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  /* ============================================================
+     绘制
+     ============================================================ */
+
+  function drawUv() {
+    uvCv.width = UV.W;
+    uvCv.height = UV.H;
+    var ctx = uvCv.getContext("2d");
+    ctx.clearRect(0, 0, UV.W, UV.H);
+
+    ctx.fillStyle = checkerPattern(ctx);
+    ctx.fillRect(0, 0, UV.W, UV.H);
+
+    if (UV.img) {
+      ctx.globalAlpha = parseFloat($("uvAlpha").value);
+      ctx.drawImage(UV.img, 0, 0, UV.W, UV.H);
+      ctx.globalAlpha = 1;
+    }
+
+    if ($("uvGrid").checked) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.13)";
+      ctx.lineWidth = Math.max(1, UV.W / 1024);
+      for (var i = 1; i < 8; i++) {
+        var gx = Math.round(UV.W * i / 8) + 0.5;
+        var gy = Math.round(UV.H * i / 8) + 0.5;
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, UV.H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(UV.W, gy); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (UV.atlas) {
+      var b = UV.box;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(UV.atlas, b.x, b.y, b.w, b.h);
+      ctx.imageSmoothingEnabled = true;
+
+      var rectW = uvCv.getBoundingClientRect().width;
+      var k = rectW > 0 ? Math.max(1, UV.W / rectW) : 1;
+
+      ctx.save();
+      ctx.strokeStyle = "#5b9df5";
+      ctx.lineWidth = Math.max(1, 2 * k);
+      ctx.strokeRect(b.x + ctx.lineWidth / 2, b.y + ctx.lineWidth / 2, b.w, b.h);
+
+      var hs = 14 * k;
+      ctx.fillStyle = "#5b9df5";
+      ctx.fillRect(b.x + b.w - hs / 2, b.y + b.h - hs / 2, hs, hs);
+      ctx.restore();
+    }
+
+    updateUvOut();
+    syncUvInputs();
+  }
+
+  function syncUvInputs() {
+    $("uvX").value = Math.round(UV.box.x);
+    $("uvY").value = Math.round(UV.box.y);
+    $("uvBw").value = Math.round(UV.box.w);
+    $("uvBh").value = Math.round(UV.box.h);
+  }
+
+  function updateUvOut() {
+    if (!UV.atlas) {
+      uvOutEl.textContent = "先选一张 UV 图（可直接跳过）和一张 GIF。";
+      return;
+    }
+    var b = UV.box;
+    var tx = b.w / UV.W;
+    var ty = b.h / UV.H;
+    var ox = b.x / UV.W;
+    // Unity 纹理 UV 原点在左下，画布原点在左上，所以 Y 要翻
+    var oy = 1 - (b.y + b.h) / UV.H;
+
+    var overflow = (b.x + b.w > UV.W + 0.5) || (b.y + b.h > UV.H + 0.5);
+    var pct = (b.w / UV.atlas.width * 100).toFixed(1);
+
+    uvOutEl.innerHTML =
+      "画布 " + UV.W + " × " + UV.H + " px，图片放在 " +
+      Math.round(b.x) + ", " + Math.round(b.y) + " — " + Math.round(b.w) + " × " + Math.round(b.h) + "\n" +
+      "精灵表原始 " + UV.atlas.width + " × " + UV.atlas.height + " px（当前缩放 " + pct + "%）\n" +
+      "列数 Columns = <b>" + UV.meta.cols + "</b>　行数 Rows = <b>" + UV.meta.rows + "</b>　总帧数 Frames = <b>" + UV.meta.count + "</b>　FPS = <b>" + UV.meta.fps + "</b>\n" +
+      (overflow ? "⚠ 图片超出画布，导出会被裁掉\n" : "") +
+      "\n材质里给 <code>MainTex</code> 设：" +
+      "\n  Tiling (X, Y) = <b>" + tx.toFixed(4) + ", " + ty.toFixed(4) + "</b>" +
+      "\n  Offset (X, Y) = <b>" + ox.toFixed(4) + ", " + oy.toFixed(4) + "</b>";
+  }
+
+  function placeDefault(fit) {
+    if (!UV.atlas) return;
+    var aw = UV.atlas.width, ah = UV.atlas.height;
+    var s = fit ? Math.min(UV.W / aw, UV.H / ah)
+                : Math.min(1, (UV.W * 0.6) / aw, (UV.H * 0.6) / ah);
+    var w = Math.max(1, Math.round(aw * s));
+    var h = Math.max(1, Math.round(ah * s));
+    UV.box = {
+      x: Math.round((UV.W - w) / 2),
+      y: Math.round((UV.H - h) / 2),
+      w: w, h: h
+    };
+    drawUv();
+  }
+
+  /* ============================================================
+     鼠标：拖动 / 缩放
+     ============================================================ */
+
+  function evPos(e) {
+    var r = uvCv.getBoundingClientRect();
+    var k = uvCv.width / (r.width || 1);
+    return {
+      x: (e.clientX - r.left) * k,
+      y: (e.clientY - r.top) * k,
+      k: k
+    };
+  }
+
+  uvCv.addEventListener("mousedown", function (e) {
+    if (!UV.atlas) return;
+    var p = evPos(e);
+    var b = UV.box;
+    var hs = 18 * p.k;
+    var onHandle = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
+    var inside = p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+
+    if (onHandle) {
+      UV.drag = { mode: "resize", ar: b.w / Math.max(1, b.h) };
+    } else if (inside) {
+      UV.drag = { mode: "move", dx: p.x - b.x, dy: p.y - b.y };
+    } else {
+      return;
+    }
+    e.preventDefault();
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!UV.drag) return;
+    var p = evPos(e);
+    var b = UV.box;
+
+    if (UV.drag.mode === "move") {
+      b.x = clamp(Math.round(p.x - UV.drag.dx), 0, Math.max(0, UV.W - b.w));
+      b.y = clamp(Math.round(p.y - UV.drag.dy), 0, Math.max(0, UV.H - b.h));
+    } else {
+      var keep = $("uvKeep").checked;
+      if (e.shiftKey) keep = !keep;
+      var w = clamp(Math.round(p.x - b.x), 4, UV.W - b.x);
+      var h = clamp(Math.round(p.y - b.y), 4, UV.H - b.y);
+      if (keep) {
+        h = Math.round(w / UV.drag.ar);
+        if (b.y + h > UV.H) { h = UV.H - b.y; w = Math.round(h * UV.drag.ar); }
+      }
+      b.w = Math.max(4, w);
+      b.h = Math.max(4, h);
+    }
+    drawUv();
+  });
+
+  window.addEventListener("mouseup", function () { UV.drag = null; });
+
+  [["uvX", "x"], ["uvY", "y"], ["uvBw", "w"], ["uvBh", "h"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function () {
+      if (!UV.atlas) return;
+      var v = parseFloat(this.value);
+      if (!isFinite(v) || v <= 0) { syncUvInputs(); return; }
+      var b = UV.box;
+      if (pair[1] === "w") {
+        b.w = clamp(Math.round(v), 1, UV.W - b.x);
+      } else if (pair[1] === "h") {
+        b.h = clamp(Math.round(v), 1, UV.H - b.y);
+      }
+      else if (pair[1] === "x") b.x = clamp(v, 0, UV.W - b.w);
+      else b.y = clamp(v, 0, UV.H - b.h);
+      drawUv();
+    });
+  });
+
+  $("uvAlpha").addEventListener("input", function () { if (UV.atlas || UV.img) drawUv(); });
+  $("uvGrid").addEventListener("change", function () { drawUv(); });
+
+  $("uvW").addEventListener("change", function () {
+    var v = parseInt(this.value, 10);
+    UV.W = (isFinite(v) && v > 0) ? Math.min(8192, v) : 1024;
+    $("uvW").value = UV.W;
+    $("uvSizeText").textContent = UV.W + " × " + UV.H;
+    if (UV.atlas) placeDefault(false);
+    else drawUv();
+  });
+
+  $("uvH").addEventListener("change", function () {
+    var v = parseInt(this.value, 10);
+    UV.H = (isFinite(v) && v > 0) ? Math.min(8192, v) : 1024;
+    $("uvH").value = UV.H;
+    $("uvSizeText").textContent = UV.W + " × " + UV.H;
+    if (UV.atlas) placeDefault(false);
+    else drawUv();
+  });
+
+  $("uvReset").addEventListener("click", function () { placeDefault(false); });
+  $("uvFit").addEventListener("click", function () { placeDefault(true); });
+
+  // 原始像素尺寸（1:1），居中；超出画布时按画布收缩
+  $("uvOrigin").addEventListener("click", function () {
+    if (!UV.atlas) return;
+    var w = Math.min(UV.atlas.width, UV.W);
+    var h = Math.min(UV.atlas.height, UV.H);
+    UV.box = {
+      x: Math.round((UV.W - w) / 2),
+      y: Math.round((UV.H - h) / 2),
+      w: w, h: h
+    };
+    drawUv();
+  });
+
+  // 画布直接等于图集尺寸：这样导出的就是纯精灵表（Tiling=1,1 / Offset=0,0）
+  $("uvSame").addEventListener("click", function () {
+    if (!UV.atlas) return;
+    UV.W = UV.atlas.width;
+    UV.H = UV.atlas.height;
+    $("uvW").value = UV.W;
+    $("uvH").value = UV.H;
+    $("uvSizeText").textContent = UV.W + " × " + UV.H;
+    UV.box = { x: 0, y: 0, w: UV.W, h: UV.H };
+    drawUv();
+    uvSetMsg("画布已设为图集尺寸（导出即为纯精灵表）", "ok");
+  });
+
+  /* ============================================================
+     载入：UV 底图 / GIF
+     ============================================================ */
+
+  function loadUvImage(file) {
+    if (!file) return;
+    var img = new Image();
+    img.onload = function () {
+      UV.img = img;
+      UV.W = img.naturalWidth;
+      UV.H = img.naturalHeight;
+      $("uvW").value = UV.W;
+      $("uvH").value = UV.H;
+      $("uvSizeText").textContent = UV.W + " × " + UV.H;
+      $("uvInfo").textContent = "已载入 " + UV.W + " × " + UV.H + " px（" + (file.name || "图片") + "）";
+      URL.revokeObjectURL(img.src);
+      if (UV.atlas) {
+        UV.box = {
+          x: clamp(UV.box.x, 0, Math.max(0, UV.W - UV.box.w)),
+          y: clamp(UV.box.y, 0, Math.max(0, UV.H - UV.box.h)),
+          w: Math.min(UV.box.w, UV.W),
+          h: Math.min(UV.box.h, UV.H)
+        };
+      }
+      drawUv();
+      uvSetMsg("UV 底图已载入：" + UV.W + " × " + UV.H, "ok");
+    };
+    img.onerror = function () { uvSetMsg("这张图打不开：" + (file.name || ""), "err"); };
+    img.src = URL.createObjectURL(file);
+  }
+
+  function uvLoadGif(file) {
+    if (!file) return;
+    uvSetMsg("正在解码…");
+    decodeGif(file, function (i, n) { uvSetMsg("解码中… " + i + "/" + n); }).then(function (result) {
+      UV.frames.forEach(function (f) { try { f.frame.close(); } catch (e) {} });
+      if (UV.decoder) { try { UV.decoder.close(); } catch (e) {} }
+
+      UV.decoder = result.decoder;
+      UV.frames = result.frames;
+
+      var first = result.frames[0].frame;
+      $("uvGifInfo").textContent = first.displayWidth + " × " + first.displayHeight +
+        " / " + result.frames.length + " 帧（" + (file.name || "GIF") + "）";
+      $("uvCols").value = 0;
+      uvRebuildAtlas();
+      uvSetMsg("解码完成：" + result.frames.length + " 帧", "ok");
+    }).catch(function (e) {
+      uvSetMsg(e && e.message ? e.message : String(e), "err");
+    });
+  }
+
+  function uvRebuildAtlas() {
+    if (!UV.frames.length) return;
+    var meta = makeAtlas(UV.frames, $("uvCols").value, 0);
+    UV.meta = meta;
+    UV.atlas = meta.canvas;
+    $("uvDownload").disabled = false;
+    $("uvReset").disabled = false;
+    $("uvFit").disabled = false;
+    $("uvOrigin").disabled = false;
+    $("uvSame").disabled = false;
+    placeDefault(false);
+  }
+
+  $("uvCols").addEventListener("change", function () { uvRebuildAtlas(); });
+
+  /* ============================================================
+     拖拽识别：GIF → 动画，其它图片 → UV 底图
+     ============================================================ */
+
+  function isGif(file) {
+    return /\.gif$/i.test(file.name || "") || file.type === "image/gif";
+  }
+
+  function isImage(file) {
+    return /^image\//.test(file.type || "") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name || "");
+  }
+
+  function handleDropped(files) {
+    if (!files || !files.length) return;
+    var gif = null, pic = null;
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (!isImage(f)) continue;
+      if (isGif(f) && !gif) gif = f;
+      else if (!pic) pic = f;
+    }
+    if (pic) loadUvImage(pic);
+    if (gif) uvLoadGif(gif);
+    if (!pic && !gif) uvSetMsg("拖进来的不是图片：只认 PNG / JPG / WEBP / GIF", "warn");
+  }
+
+  var dragDepth = 0;
+  function showDragHint(on) {
+    $("dropHint").classList.toggle("hidden", !on);
+    document.body.classList.toggle("dragging", on);
+  }
+
+  window.addEventListener("dragenter", function (e) {
+    e.preventDefault();
+    dragDepth++;
+    showDragHint(true);
+  });
+
+  window.addEventListener("dragover", function (e) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+
+  window.addEventListener("dragleave", function (e) {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) showDragHint(false);
+  });
+
+  window.addEventListener("drop", function (e) {
+    e.preventDefault();
+    dragDepth = 0;
+    showDragHint(false);
+    handleDropped(e.dataTransfer && e.dataTransfer.files);
+  });
+
+  // 点选
+  $("uvDrop").addEventListener("click", function () { $("uvFile").click(); });
+  $("uvFile").addEventListener("change", function () { loadUvImage($("uvFile").files[0]); });
+  $("uvGifDrop").addEventListener("click", function () { $("uvGif").click(); });
+  $("uvGif").addEventListener("change", function () { uvLoadGif($("uvGif").files[0]); });
+
+  // Ctrl+V 粘贴
+  window.addEventListener("paste", function (e) {
+    var items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") === 0) {
+        var f = items[i].getAsFile();
+        if (f) { if (isGif(f)) uvLoadGif(f); else loadUvImage(f); }
+        break;
+      }
+    }
+  });
+
+  /* ============================================================
+     导出
+     ============================================================ */
+
+  // 干净画布：底图按原样全不透明，去掉棋盘格、网格线、边框和手柄
+  function renderUvExport() {
+    var c = document.createElement("canvas");
+    c.width = UV.W;
+    c.height = UV.H;
+    var ctx = c.getContext("2d");
+    if (UV.img) ctx.drawImage(UV.img, 0, 0, UV.W, UV.H);
+    if (UV.atlas) ctx.drawImage(UV.atlas, UV.box.x, UV.box.y, UV.box.w, UV.box.h);
+    return c;
+  }
+
+  $("uvDownload").addEventListener("click", function () {
+    if (!UV.atlas) return;
+    renderUvExport().toBlob(function (blob) {
+      var name = "uv_atlas_" + UV.W + "x" + UV.H + ".png";
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      uvSetMsg("已保存 " + name, "ok");
+    }, "image/png");
+  });
+
+  $("uvCopy").addEventListener("click", function () {
+    if (!UV.atlas) return;
+    var b = UV.box;
+    var text = "Tiling=(" + (b.w / UV.W).toFixed(4) + "," + (b.h / UV.H).toFixed(4) + ") " +
+               "Offset=(" + (b.x / UV.W).toFixed(4) + "," + (1 - (b.y + b.h) / UV.H).toFixed(4) + ")";
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { uvSetMsg("Tiling / Offset 已复制", "ok"); },
+        function () { uvSetMsg(text, "warn"); });
+    } else {
+      uvSetMsg(text, "warn");
+    }
+  });
+
+  // 初始画布
+  drawUv();
+
+  // 自检标记：脚本完整跑完才会出现，用于 headless 冒烟测试
+  document.documentElement.setAttribute("data-js", "ok");
+})();
+</script>
+</body>
+</html>
