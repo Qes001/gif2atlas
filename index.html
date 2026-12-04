@@ -193,6 +193,7 @@
     <div class="modes">
       <label class="check"><input type="radio" name="uvMode" value="cells" checked> 逐帧合成（默认）：每帧先贴到 UV 位置上，再排成网格图集 —— 导出即图集，Tiling = 1/列数, 1/行数</label>
       <label class="check"><input type="radio" name="uvMode" value="single"> 整块图集：整张精灵表贴在画布上，自己框 Tiling / Offset</label>
+      <label class="check"><input type="checkbox" id="uvIncludeBase"> 导出时带上底图（默认只导出图片本身，底图仅作对齐参考）</label>
     </div>
     <div class="stage"><canvas id="uvCanvas"></canvas></div>
 
@@ -365,6 +366,11 @@
     return s;
   }
 
+  // 导出的图集要不要带上底图（默认不带：底图只是对齐参考）
+  function includeBase() {
+    return $("uvIncludeBase").checked && !!UV.img;
+  }
+
   function cellsCellSize(meta) {
     return {
       w: UV.img ? UV.W : Math.max(1, Math.round(meta.fw || (UV.atlas && UV.atlas.width) || 1)),
@@ -391,7 +397,7 @@
 
     // 底图每格都一样，先缩一次，再逐格拷贝（比每格重画原图快很多）
     var baseCv = null;
-    if (UV.img) {
+    if (includeBase()) {
       baseCv = document.createElement("canvas");
       baseCv.width = cellW;
       baseCv.height = cellH;
@@ -548,7 +554,8 @@
       var ch = Math.max(1, Math.round(cell.h * sc));
       uvOutEl.innerHTML =
         "逐帧合成：每帧贴在底图 " + Math.round(b.x) + ", " + Math.round(b.y) +
-        " — " + Math.round(b.w) + " × " + Math.round(b.h) + "，再排成网格\n" +
+        " — " + Math.round(b.w) + " × " + Math.round(b.h) + "，再排成网格" +
+        (includeBase() ? "（含底图）\n" : "（透明背景，不含底图）\n") +
         "导出图集 " + (cw * cols) + " × " + (ch * rows) + " px（每格 " + cw + " × " + ch +
         "，" + cols + " 列 × " + rows + " 行）" +
         (sc < 1 ? " ⚠ 超出上限，已按 " + Math.round(sc * 100) + "% 缩小\n" : "\n") +
@@ -675,6 +682,10 @@
 
   $("uvAlpha").addEventListener("input", function () { if (UV.atlas || UV.img) drawUv(); });
   $("uvGrid").addEventListener("change", function () { drawUv(); });
+  $("uvIncludeBase").addEventListener("change", function () {
+    drawUv();
+    uvSetMsg(this.checked ? "导出会带上底图" : "导出不带底图（透明背景，只导出图片）", "ok");
+  });
 
   $("uvW").addEventListener("change", function () {
     var v = parseInt(this.value, 10);
@@ -948,7 +959,7 @@
     c.width = UV.W;
     c.height = UV.H;
     var ctx = c.getContext("2d");
-    if (UV.img) ctx.drawImage(UV.img, 0, 0, UV.W, UV.H);
+    if (includeBase()) ctx.drawImage(UV.img, 0, 0, UV.W, UV.H);
     if (UV.atlas) ctx.drawImage(UV.atlas, UV.box.x, UV.box.y, UV.box.w, UV.box.h);
     return c;
   }
