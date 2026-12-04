@@ -178,7 +178,7 @@
       </div>
       <div class="hint" id="uvGifInfo">未选择（普通图片=单张静态，GIF=按网格排成动画）</div>
       <label class="field"><span>列数（0 = 自动）</span><input type="number" id="uvCols" min="0" max="16" value="0"></label>
-      <label class="check"><input type="checkbox" id="uvKeep" checked> 缩放时锁定宽高比（按住 Shift 临时反向）</label>
+      <label class="check"><input type="checkbox" id="uvKeep"> 锁定宽高比（默认宽、高各自独立；按住 Shift 临时反向）</label>
       <div class="btns">
         <button id="uvReset" disabled>回到居中</button>
         <button id="uvFit" disabled>铺满画布</button>
@@ -189,7 +189,7 @@
   </div>
 
   <div class="card wide" style="margin-top:18px">
-    <h2>3 合成 — 拖动移动，右下角手柄缩放</h2>
+    <h2>3 合成 — 拖动移动；右边中点改宽、下边中点改高、右下角两个一起改</h2>
     <div class="modes">
       <label class="check"><input type="radio" name="uvMode" value="cells" checked> 逐帧合成（默认）：每帧先贴到 UV 位置上，再排成网格图集 —— 导出即图集，Tiling = 1/列数, 1/行数</label>
       <label class="check"><input type="radio" name="uvMode" value="single"> 整块图集：整张精灵表贴在画布上，自己框 Tiling / Offset</label>
@@ -523,7 +523,11 @@
 
       var hs = 14 * k;
       ctx.fillStyle = "#5b9df5";
+      // 三个手柄：右下角 = 宽高一起改，右边中点 = 只改宽，下边中点 = 只改高
       ctx.fillRect(b.x + b.w - hs / 2, b.y + b.h - hs / 2, hs, hs);
+      var hs2 = 11 * k;
+      ctx.fillRect(b.x + b.w - hs2 / 2, b.y + b.h / 2 - hs2 / 2, hs2, hs2);
+      ctx.fillRect(b.x + b.w / 2 - hs2 / 2, b.y + b.h - hs2 / 2, hs2, hs2);
       ctx.restore();
     }
 
@@ -625,11 +629,17 @@
     var p = evPos(e);
     var b = UV.box;
     var hs = 18 * p.k;
-    var onHandle = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
+    var onCorner = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
+    var onEdgeW = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h / 2)) <= hs;
+    var onEdgeH = Math.abs(p.x - (b.x + b.w / 2)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
     var inside = p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
-    if (onHandle) {
+    if (onCorner) {
       UV.drag = { mode: "resize", ar: b.w / Math.max(1, b.h) };
+    } else if (onEdgeW) {
+      UV.drag = { mode: "resize-w", ar: b.w / Math.max(1, b.h) };
+    } else if (onEdgeH) {
+      UV.drag = { mode: "resize-h", ar: b.w / Math.max(1, b.h) };
     } else if (inside) {
       UV.drag = { mode: "move", dx: p.x - b.x, dy: p.y - b.y };
     } else {
@@ -638,8 +648,21 @@
     e.preventDefault();
   });
 
+  function updateCursor(e) {
+    if (!UV.atlas || e.target !== uvCv) { uvCv.style.cursor = "default"; return; }
+    var p = evPos(e), b = UV.box, hs = 18 * p.k;
+    var onCorner = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
+    var onEdgeW = Math.abs(p.x - (b.x + b.w)) <= hs && Math.abs(p.y - (b.y + b.h / 2)) <= hs;
+    var onEdgeH = Math.abs(p.x - (b.x + b.w / 2)) <= hs && Math.abs(p.y - (b.y + b.h)) <= hs;
+    var inside = p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+    uvCv.style.cursor = onCorner ? "nwse-resize"
+      : onEdgeW ? "ew-resize"
+        : onEdgeH ? "ns-resize"
+          : inside ? "move" : "default";
+  }
+
   window.addEventListener("mousemove", function (e) {
-    if (!UV.drag) return;
+    if (!UV.drag) { updateCursor(e); return; }
     var p = evPos(e);
     var b = UV.box;
 
@@ -651,7 +674,21 @@
       if (e.shiftKey) keep = !keep;
       var w = clamp(Math.round(p.x - b.x), 4, UV.W - b.x);
       var h = clamp(Math.round(p.y - b.y), 4, UV.H - b.y);
-      if (keep) {
+      if (UV.drag.mode === "resize-w") {
+        if (keep) {
+          h = Math.round(w / UV.drag.ar);
+          if (b.y + h > UV.H) { h = UV.H - b.y; w = Math.round(h * UV.drag.ar); }
+        } else {
+          h = b.h;   // 只改宽
+        }
+      } else if (UV.drag.mode === "resize-h") {
+        if (keep) {
+          w = Math.round(h * UV.drag.ar);
+          if (b.x + w > UV.W) { w = UV.W - b.x; h = Math.round(w / UV.drag.ar); }
+        } else {
+          w = b.w;   // 只改高
+        }
+      } else if (keep) {
         h = Math.round(w / UV.drag.ar);
         if (b.y + h > UV.H) { h = UV.H - b.y; w = Math.round(h * UV.drag.ar); }
       }
