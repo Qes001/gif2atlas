@@ -103,6 +103,19 @@
     touch-action: none;
     background: transparent;
   }
+  .stage:fullscreen, .stage:-webkit-full-screen {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b0d10;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+  }
+  .stage:fullscreen #uvCanvas, .stage:-webkit-full-screen #uvCanvas {
+    max-width: 98vw;
+    max-height: 96vh;
+  }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
   .msg { margin-top: 14px; font-size: 13px; }
   .msg.err { color: var(--err); }
@@ -156,12 +169,12 @@
     </div>
 
     <div class="card" id="gifCard">
-      <h2>2 GIF</h2>
+      <h2>2 图片 / GIF</h2>
       <div class="mini" id="uvGifDrop">
-        点这里选 GIF，或直接拖到页面 / Ctrl+V 粘贴
+        点这里选图片或 GIF，或直接拖到页面 / Ctrl+V 粘贴
         <input type="file" id="uvGif" accept="image/gif,image/*" class="hidden">
       </div>
-      <div class="hint" id="uvGifInfo">未选择</div>
+      <div class="hint" id="uvGifInfo">未选择（普通图片=单张静态，GIF=按网格排成动画）</div>
       <label class="field"><span>列数（0 = 自动）</span><input type="number" id="uvCols" min="0" max="16" value="0"></label>
       <label class="check"><input type="checkbox" id="uvKeep" checked> 缩放时锁定宽高比（按住 Shift 临时反向）</label>
       <div class="btns">
@@ -186,6 +199,7 @@
 
     <div class="btns">
       <button class="primary" id="uvDownload" disabled>下载合成 PNG</button>
+      <button id="uvFull">全屏放大</button>
       <button id="uvCopy">复制 Tiling / Offset</button>
     </div>
 
@@ -459,7 +473,9 @@
       "画布 " + UV.W + " × " + UV.H + " px，图片放在 " +
       Math.round(b.x) + ", " + Math.round(b.y) + " — " + Math.round(b.w) + " × " + Math.round(b.h) + "\n" +
       "精灵表原始 " + UV.atlas.width + " × " + UV.atlas.height + " px（当前缩放 " + pct + "%）\n" +
-      "列数 Columns = <b>" + UV.meta.cols + "</b>　行数 Rows = <b>" + UV.meta.rows + "</b>　总帧数 Frames = <b>" + UV.meta.count + "</b>　FPS = <b>" + UV.meta.fps + "</b>\n" +
+      (UV.meta.count > 1
+        ? "列数 Columns = <b>" + UV.meta.cols + "</b>　行数 Rows = <b>" + UV.meta.rows + "</b>　总帧数 Frames = <b>" + UV.meta.count + "</b>　FPS = <b>" + UV.meta.fps + "</b>\n"
+        : "静态图片（1 帧），不需要动画参数\n") +
       (overflow ? "⚠ 图片超出画布，导出会被裁掉\n" : "") +
       "\n材质里给 <code>MainTex</code> 设：" +
       "\n  Tiling (X, Y) = <b>" + tx.toFixed(4) + ", " + ty.toFixed(4) + "</b>" +
@@ -657,16 +673,53 @@
     });
   }
 
-  function uvRebuildAtlas() {
-    if (!UV.frames.length) return;
-    var meta = makeAtlas(UV.frames, $("uvCols").value, 0);
-    UV.meta = meta;
-    UV.atlas = meta.canvas;
+  // 普通图片：当成单张静态内容（不对 UV 时也能直接摆一张图）
+  function loadContent(file) {
+    if (!file) return;
+    if (isGif(file)) { uvLoadGif(file); return; }
+    if (!isImage(file)) { uvSetMsg("不支持的格式：只认 PNG / JPG / WEBP / GIF", "warn"); return; }
+
+    uvSetMsg("正在载入…");
+    var img = new Image();
+    img.onload = function () {
+      var c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext("2d").drawImage(img, 0, 0);
+      URL.revokeObjectURL(img.src);
+
+      // 清掉上一份 GIF
+      UV.frames.forEach(function (f) { try { f.frame.close(); } catch (e) {} });
+      UV.frames = [];
+      if (UV.decoder) { try { UV.decoder.close(); } catch (e) {} UV.decoder = null; }
+
+      UV.meta = { cols: 1, rows: 1, count: 1, fps: 0 };
+      UV.atlas = c;
+      $("uvCols").disabled = true;
+      $("uvGifInfo").textContent = c.width + " × " + c.height + " px 静态图片（" + (file.name || "图片") + "）";
+      enableContentButtons();
+      placeDefault(false);
+      uvSetMsg("已载入图片：" + c.width + " × " + c.height, "ok");
+    };
+    img.onerror = function () { uvSetMsg("这张图打不开：" + (file.name || ""), "err"); };
+    img.src = URL.createObjectURL(file);
+  }
+
+  function enableContentButtons() {
     $("uvDownload").disabled = false;
     $("uvReset").disabled = false;
     $("uvFit").disabled = false;
     $("uvOrigin").disabled = false;
     $("uvSame").disabled = false;
+  }
+
+  function uvRebuildAtlas() {
+    if (!UV.frames.length) return;
+    var meta = makeAtlas(UV.frames, $("uvCols").value, 0);
+    UV.meta = meta;
+    UV.atlas = meta.canvas;
+    $("uvCols").disabled = false;
+    enableContentButtons();
     placeDefault(false);
   }
 
@@ -684,18 +737,30 @@
     return /^image\//.test(file.type || "") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name || "");
   }
 
-  function handleDropped(files) {
+  // target: "uv" = 明确当底图，"content" = 明确当要贴的图片，null = 自动判断
+  function handleDropped(files, target) {
     if (!files || !files.length) return;
-    var gif = null, pic = null;
-    for (var i = 0; i < files.length; i++) {
-      var f = files[i];
-      if (!isImage(f)) continue;
-      if (isGif(f) && !gif) gif = f;
-      else if (!pic) pic = f;
+    var imgs = [];
+    for (var i = 0; i < files.length; i++) if (isImage(files[i])) imgs.push(files[i]);
+    if (!imgs.length) { uvSetMsg("拖进来的不是图片：只认 PNG / JPG / WEBP / GIF", "warn"); return; }
+
+    if (target === "uv") { loadUvImage(imgs[0]); return; }
+    if (target === "content") { loadContent(imgs[0]); return; }
+
+    // 自动：两个文件时 GIF 当内容、另一张当底图；单个文件时 GIF 一定是内容，
+    // 普通图片在还没有底图时当底图，已经有底图则当要贴的图片
+    if (imgs.length >= 2) {
+      var gif = null, pic = null;
+      for (var k = 0; k < imgs.length; k++) {
+        if (isGif(imgs[k]) && !gif) gif = imgs[k];
+        else if (!pic) pic = imgs[k];
+      }
+      if (pic) loadUvImage(pic);
+      loadContent(gif || imgs[0]);
+      return;
     }
-    if (pic) loadUvImage(pic);
-    if (gif) uvLoadGif(gif);
-    if (!pic && !gif) uvSetMsg("拖进来的不是图片：只认 PNG / JPG / WEBP / GIF", "warn");
+    if (isGif(imgs[0]) || UV.img) loadContent(imgs[0]);
+    else loadUvImage(imgs[0]);
   }
 
   var dragDepth = 0;
@@ -725,23 +790,29 @@
     e.preventDefault();
     dragDepth = 0;
     showDragHint(false);
-    handleDropped(e.dataTransfer && e.dataTransfer.files);
+    var t = e.target;
+    var target = null;
+    if (t && t.closest) {
+      if (t.closest("#uvCard")) target = "uv";
+      else if (t.closest("#gifCard")) target = "content";
+    }
+    handleDropped(e.dataTransfer && e.dataTransfer.files, target);
   });
 
   // 点选
   $("uvDrop").addEventListener("click", function () { $("uvFile").click(); });
   $("uvFile").addEventListener("change", function () { loadUvImage($("uvFile").files[0]); });
   $("uvGifDrop").addEventListener("click", function () { $("uvGif").click(); });
-  $("uvGif").addEventListener("change", function () { uvLoadGif($("uvGif").files[0]); });
+  $("uvGif").addEventListener("change", function () { loadContent($("uvGif").files[0]); });
 
-  // Ctrl+V 粘贴
+  // Ctrl+V 粘贴：走同一套自动判断
   window.addEventListener("paste", function (e) {
     var items = e.clipboardData && e.clipboardData.items;
     if (!items) return;
     for (var i = 0; i < items.length; i++) {
       if (items[i].type.indexOf("image") === 0) {
         var f = items[i].getAsFile();
-        if (f) { if (isGif(f)) uvLoadGif(f); else loadUvImage(f); }
+        if (f) handleDropped([f], null);
         break;
       }
     }
@@ -776,6 +847,23 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
       uvSetMsg("已保存 " + name, "ok");
     }, "image/png");
+  });
+
+  // 全屏放大：方便精细对 UV（Esc 退出）
+  $("uvFull").addEventListener("click", function () {
+    var el = document.querySelector(".stage");
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    if (el.requestFullscreen) el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else uvSetMsg("这个浏览器不支持全屏，可以按 Ctrl+加号 放大页面", "warn");
+  });
+
+  document.addEventListener("fullscreenchange", function () {
+    $("uvFull").textContent = document.fullscreenElement ? "退出全屏" : "全屏放大";
+    drawUv();
   });
 
   $("uvCopy").addEventListener("click", function () {
